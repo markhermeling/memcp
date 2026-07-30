@@ -167,6 +167,7 @@ In-session tools (call from inside a Claude Code session via the MCP server):
 | Tool | Purpose |
 | --- | --- |
 | `list_projects` | Enumerate known projects with diary counts and latest activity; use to discover scopes for `recent` / `search` |
+| `switch_project` | Point a running session at another project: resolves the name, reports whether it is `known`, and returns its Headers |
 | `recent` | N most recent Headers for the given projects (includes `kind`) |
 | `save` | Write a `(diary line, structured summary)` pair; session-scoped upsert when `session_id` is provided, otherwise content-idempotent |
 | `search` | Semantic search over saved Summaries (includes `kind` per hit) |
@@ -192,6 +193,33 @@ In-session tools (call from inside a Claude Code session via the MCP server):
   encoding glitch drops a parameter on the first attempt.
 
 `forget` is the escape hatch for removing throwaway entries.
+
+### Switching projects mid-session
+
+The project is an argument on every call, never server state. One memcp process
+serves every concurrent Claude session on the machine, so there is deliberately
+no "current project" to set — the name the hooks derive at session start
+(`MEMCP_PROJECT`, else `basename($cwd)`) is a starting point, not a binding.
+
+`switch_project(project, n=5)` is how a session moves to another project without
+being restarted. It is read-only: it resolves the name against the store and
+returns
+
+```json
+{"project": "memcp", "known": true, "diary_count": 12,
+ "latest_at": "...", "headers": [ /* same shape as recent */ ]}
+```
+
+so the model gets the new project's recall in context, exactly as it would have
+at session start. From there the model passes that project to `save` and to the
+`projects=[...]` filters itself.
+
+`known: false` means nothing has ever been saved under that name. The reply then
+carries `known_projects` instead of the counters, because the first `save()` to
+a name creates it permanently — there is no rename or delete for a project, and
+`list_projects` keeps showing one whose entries have all been forgotten. Checking
+`known` against `known_projects` before saving is what catches a typo while it
+is still cheap.
 
 Async capture (driven by the hooks, but callable directly):
 

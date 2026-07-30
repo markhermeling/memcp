@@ -1,4 +1,4 @@
---  Drives all nine Memcp.Tools entry points in process, with no socket: seeds
+--  Drives all ten Memcp.Tools entry points in process, with no socket: seeds
 --  Memcp.Resources directly, then calls each tool through Invoke and checks the
 --  rendered JSON. No model is loaded, so save, search and fetch_chunks are
 --  checked on their "embedder unavailable" path and the read/list tools against
@@ -101,6 +101,10 @@ begin
           "forget (miss) -> deleted:false");
    Check (Call (Memcp.Tools.Fetch_Turns, "{""session_id"":""nope""}") = "[]",
           "fetch_turns (unknown) -> []");
+   Check (Call (Memcp.Tools.Switch_Project, "{""project"":""demo""}")
+            = "{""project"":""demo"",""known"":false,"
+              & """known_projects"":[],""headers"":[]}",
+          "switch_project (empty store) -> known:false, empty everything");
 
    ------------------------------------------------------------------
    --  Argument validation / gating
@@ -111,6 +115,11 @@ begin
           "recent with malformed args -> projects required");
    Check (Has_Sub (Call (Memcp.Tools.Recent, "{""n"":5}"), "projects"),
           "recent without projects -> invalid params");
+   Check (Has_Sub (Call (Memcp.Tools.Switch_Project, "{}"), "project"),
+          "switch_project without project -> invalid params");
+   Check (Has_Sub (Call (Memcp.Tools.Switch_Project, "{""project"":""  ""}"),
+                   "project"),
+          "switch_project with blank project -> invalid params");
    Check (Call (Memcp.Tools.Recent, "{""projects"":[]}") = "[]",
           "recent with explicit empty projects -> []");
    Check (Has_Sub (Call (Memcp.Tools.Fetch_Turns,
@@ -327,6 +336,38 @@ begin
              and then Has_Sub (J, """session_id"":""sess-1""")
              and then Has_Sub (J, """kind"":""diary"""),
              "recent (seeded) -> headline/session/kind");
+   end;
+
+   --  switch_project on a project that has been saved to: known, with the
+   --  project's own counters and the same Headers recent would give.
+   declare
+      J : constant String :=
+        Call (Memcp.Tools.Switch_Project, "{""project"":""demo""}");
+   begin
+      Check (Has_Sub (J, """project"":""demo""")
+             and then Has_Sub (J, """known"":true")
+             and then Has_Sub (J, """diary_count"":1")
+             and then Has_Sub (J, """headline"":""the full summary body"""),
+             "switch_project (known) -> known:true with Headers");
+      Check (not Has_Sub (J, """known_projects"""),
+             "switch_project (known) -> no known_projects list");
+   end;
+
+   --  An unrecognized name is reported, never created: the caller gets the
+   --  candidate list to check a typo against, and no row is written.
+   declare
+      J : constant String :=
+        Call (Memcp.Tools.Switch_Project, "{""project"":""dem0""}");
+   begin
+      --  "demo" can only occur inside known_projects here: the name asked for
+      --  is "dem0", and the Headers of a project with no rows are empty.
+      Check (Has_Sub (J, """known"":false")
+             and then Has_Sub (J, """known_projects"":[")
+             and then Has_Sub (J, """demo""")
+             and then Has_Sub (J, """headers"":[]"),
+             "switch_project (unknown) -> known:false + candidates");
+      Check (not Has_Sub (Call (Memcp.Tools.List_Projects, "{}"), "dem0"),
+             "switch_project (unknown) -> creates no project");
    end;
 
    --  fetch_summary of the seeded id returns the full body.

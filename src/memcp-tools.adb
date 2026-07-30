@@ -750,6 +750,77 @@ package body Memcp.Tools with SPARK_Mode => On is
       Memcp.Text.Add (Buf, "]");
    end Ser_Projects;
 
+   procedure Ser_Switch
+     (Project : String;
+      Projs   : MS.Project_Info_List;
+      Entries : MS.Diary_Entry_List;
+      Buf     : out Memcp.Text.Builder);
+   --  Render the switch_project reply into Buf: the resolved Project, whether
+   --  any save has ever named it, its Headers, and -- only when it is unknown
+   --  -- the names in Projs, which is the list a mistyped name is checked
+   --  against.
+
+   procedure Ser_Switch
+     (Project : String;
+      Projs   : MS.Project_Info_List;
+      Entries : MS.Diary_Entry_List;
+      Buf     : out Memcp.Text.Builder)
+   is
+      Known : Boolean := False;
+      Heads : Memcp.Text.Builder;
+      Meta  : Memcp.Text.Builder;
+      --  The matched project's own fields, filled during the scan so no index
+      --  has to survive the loop and be re-justified as in range.
+   begin
+      Memcp.Text.Reset (Meta);
+      for I in MS.Project_Vectors.First_Index (Projs)
+               .. MS.Project_Vectors.Last_Index (Projs)
+      loop
+         declare
+            E : constant MS.Project_Info :=
+              MS.Project_Vectors.Element (Projs, I);
+         begin
+            if E.Name = Project then
+               Known := True;
+               Memcp.Text.Reset (Meta);
+               Memcp.Text.Add (Meta, ",""diary_count"":");
+               Memcp.Text.Add (Meta, N (E.Diary_Count));
+               Memcp.Text.Add (Meta, ",""latest_at"":");
+               Memcp.Text.Add
+                 (Meta, (if E.Has_Latest then Q (E.Latest_At) else "null"));
+            end if;
+         end;
+      end loop;
+
+      Ser_Diary (Entries, Heads);
+
+      Memcp.Text.Reset (Buf);
+      Memcp.Text.Add (Buf, "{""project"":");
+      Memcp.Text.Add (Buf, Q (Project));
+      Memcp.Text.Add (Buf, ",""known"":");
+      Memcp.Text.Add (Buf, (if Known then "true" else "false"));
+
+      if Known then
+         Memcp.Text.Add (Buf, Memcp.Text.Value (Meta));
+      else
+         Memcp.Text.Add (Buf, ",""known_projects"":[");
+         for I in MS.Project_Vectors.First_Index (Projs)
+                  .. MS.Project_Vectors.Last_Index (Projs)
+         loop
+            if I > MS.Project_Vectors.First_Index (Projs) then
+               Memcp.Text.Add (Buf, ",");
+            end if;
+            Memcp.Text.Add
+              (Buf, Q (MS.Project_Vectors.Element (Projs, I).Name));
+         end loop;
+         Memcp.Text.Add (Buf, "]");
+      end if;
+
+      Memcp.Text.Add (Buf, ",""headers"":");
+      Memcp.Text.Add (Buf, Memcp.Text.Value (Heads));
+      Memcp.Text.Add (Buf, "}");
+   end Ser_Switch;
+
    procedure Ser_Summary_Hits
      (V : MS.Summary_Hit_List; Buf : out Memcp.Text.Builder);
    --  Render the summary search hits V into Buf as a JSON array.
@@ -982,6 +1053,51 @@ package body Memcp.Tools with SPARK_Mode => On is
          Result := Err (Internal_Error, "list_projects: store error");
       end if;
    end Do_List_Projects;
+
+   procedure Do_Switch_Project
+     (R : MR.Resources; Arguments : String; Result : out Result_Ptr);
+   --  switch_project: resolve one project name against the store and hand back
+   --  its Headers. Read-only -- an unknown name is reported, never created.
+
+   procedure Do_Switch_Project
+     (R : MR.Resources; Arguments : String; Result : out Result_Ptr)
+   is
+      D       : MJ.Doc;
+      Projs   : MS.Project_Info_List;
+      Entries : MS.Diary_Entry_List;
+      St      : MS.Op_Status;
+      Buf     : Memcp.Text.Builder;
+   begin
+      MJ.Open (D, Arguments);
+      declare
+         Project : constant String := MJ.Get_Str (D, "project");
+         Want    : constant Natural := To_Nat (MJ.Get_Int (D, "n", 5));
+      begin
+         if Blank (Project) then
+            Result := Err
+              (Invalid_Params, "switch_project: 'project' is required");
+         else
+            MR.List_Projects (R, Projs, St);
+            if St = MS.Success then
+               declare
+                  Filter : MS.Name_List := MS.Name_Vectors.Empty_Vector;
+               begin
+                  MS.Name_Vectors.Append
+                    (Filter, (Len => Project'Length, Value => Project));
+                  MR.Recent_Diary (R, Filter, Want, Entries, St);
+               end;
+            end if;
+
+            if St = MS.Success then
+               Ser_Switch (Project, Projs, Entries, Buf);
+               Result := OK (Buf);
+            else
+               Result := Err (Internal_Error, "switch_project: store error");
+            end if;
+         end if;
+      end;
+      MJ.Close (D);
+   end Do_Switch_Project;
 
    procedure Do_Save
      (R : MR.Resources; Arguments : String; Result : out Result_Ptr);
@@ -1581,6 +1697,7 @@ package body Memcp.Tools with SPARK_Mode => On is
          when Fetch_Chunks   => Do_Fetch_Chunks (R, Arguments, Result);
          when Fetch_Turns    => Do_Fetch_Turns (R, Arguments, Result);
          when Upload_Session => Do_Upload_Session (R, Arguments, Result);
+         when Switch_Project => Do_Switch_Project (R, Arguments, Result);
       end case;
    end Invoke;
 

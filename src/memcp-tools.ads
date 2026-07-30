@@ -17,7 +17,8 @@ package Memcp.Tools with SPARK_Mode => On is
       Fetch_Summary,
       Upload_Session,
       Fetch_Chunks,
-      Fetch_Turns);
+      Fetch_Turns,
+      Switch_Project);
    --  memcp's tool set. The enumeration literals are the identifiers; the
    --  lowercase wire names come from Name below.
    --  @enum Recent The N most recent diary Headers.
@@ -30,6 +31,8 @@ package Memcp.Tools with SPARK_Mode => On is
    --    chunks.
    --  @enum Fetch_Chunks Semantic search over session chunks (the Details).
    --  @enum Fetch_Turns Fetch verbatim conversation turns by position.
+   --  @enum Switch_Project Resolve a project name and return its Headers, so a
+   --    running session can rebind to it.
 
    function Name (Id : Tool_Id) return String is
      (case Id is
@@ -41,7 +44,8 @@ package Memcp.Tools with SPARK_Mode => On is
          when Fetch_Summary  => "fetch_summary",
          when Upload_Session => "upload_session",
          when Fetch_Chunks   => "fetch_chunks",
-         when Fetch_Turns    => "fetch_turns");
+         when Fetch_Turns    => "fetch_turns",
+         when Switch_Project => "switch_project");
    --  The wire name (lowercase) of a tool. An expression function in the spec
    --  rather than the body: the generic Server's tools/list length bound is
    --  proved at the instantiation, which can only see each result's length if
@@ -81,7 +85,13 @@ package Memcp.Tools with SPARK_Mode => On is
          when Fetch_Turns =>
             "Fetch verbatim conversation turns by position -- NOT "
               & "semantic search. last=N for the final N turns; start/end for a "
-              & "half-open [start,end) slice; neither for the whole session.");
+              & "half-open [start,end) slice; neither for the whole session.",
+         when Switch_Project =>
+            "Call this when the user changes which project the session is "
+              & "about. Returns that project's Headers plus known=false when "
+              & "the name is new, so a typo is visible before it is written. "
+              & "Nothing is stored: pass the echoed project to every later "
+              & "call yourself.");
    --  The human-readable description of a tool, shown in the tools/list
    --  listing.
    --  @param Id The tool whose description is requested.
@@ -143,7 +153,12 @@ package Memcp.Tools with SPARK_Mode => On is
               & """last"":{""type"":""integer""},"
               & """start"":{""type"":""integer""},"
               & """end"":{""type"":""integer""}},"
-              & """required"":[""session_id""]}");
+              & """required"":[""session_id""]}",
+         when Switch_Project =>
+            "{""type"":""object"",""properties"":{"
+              & """project"":{""type"":""string""},"
+              & """n"":{""type"":""integer""}},"
+              & """required"":[""project""]}");
    --  The JSON Schema for a tool's `arguments` object.
    --  @param Id The tool whose input schema is requested.
    --  @return The JSON Schema text describing the tool's arguments.
@@ -210,6 +225,33 @@ private
      & LF
      & "Use search for Summary recall beyond the Headers given at session start."
      & LF
+     & LF
+     & "## Switching projects" & LF
+     & LF
+     & "The project is an argument, never server state: memcp serves every"
+     & " concurrent" & LF
+     & "session from one process and holds no notion of which one is yours. The"
+     & LF
+     & "project named in the session-start recall is a starting point, not a"
+     & " binding." & LF
+     & LF
+     & "When the user moves the session to another project, call"
+     & " switch_project(project)." & LF
+     & "It resolves the name and returns that project's Headers -- the same"
+     & " recall you" & LF
+     & "were given at session start, for the new project. From then on pass that"
+     & LF
+     & "project to save() and to the projects=[...] filters yourself; nothing"
+     & " else" & LF
+     & "changes it, and a save() sent to the old name is not recoverable except"
+     & " by" & LF
+     & "forget() and a re-save." & LF
+     & LF
+     & "known=false means no project of that name has ever been saved to. That is"
+     & LF
+     & "normal for a new project and a typo otherwise, so check it against"
+     & " known_projects" & LF
+     & "before saving: the first save() creates the name for good." & LF
      & LF
      & "## Saving" & LF
      & LF
